@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>2D Platformer Demo</title>
+<style>
+  body {
+    margin: 0;
+    background: #222;
+    overflow: hidden;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  }
+  canvas {
+    display: block;
+    margin: 0 auto;
+    background: linear-gradient(to top, #87ceeb 0%, #fff 100%);
+    box-shadow: 0 0 20px #0af;
+  }
+  #score {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    color: white;
+    font-size: 24px;
+    text-shadow: 1px 1px 3px #000;
+  }
+</style>
+</head>
+<body>
+<div id="score">Score: 0</div>
+<canvas id="game" width="800" height="450"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreDisplay = document.getElementById('score');
+
+  const GRAVITY = 0.7;
+  const FRICTION = 0.85;
+  const PLAYER_SPEED = 5;
+  const JUMP_POWER = 14;
+
+  class Rect {
+    constructor(x, y, w, h) {
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+    }
+    intersects(other) {
+      return !(this.x + this.w < other.x ||
+               this.x > other.x + other.w ||
+               this.y + this.h < other.y ||
+               this.y > other.y + other.h);
+    }
+  }
+
+  class Player {
+    constructor() {
+      this.width = 40;
+      this.height = 60;
+      this.x = 50;
+      this.y = canvas.height - this.height - 50;
+      this.vx = 0;
+      this.vy = 0;
+      this.onGround = false;
+      this.color = '#FF4757';
+      this.facingRight = true;
+    }
+    get rect() {
+      return new Rect(this.x, this.y, this.width, this.height);
+    }
+    update(platforms) {
+      // Apply gravity
+      this.vy += GRAVITY;
+
+      // Apply friction
+      this.vx *= FRICTION;
+
+      // Movement
+      this.x += this.vx;
+      this.y += this.vy;
+
+      // Collisions
+      this.onGround = false;
+      for (const p of platforms) {
+        if (this.rect.intersects(p)) {
+          // Collision from top
+          if (this.vy > 0 && this.y + this.height <= p.y + this.vy) {
+            this.y = p.y - this.height;
+            this.vy = 0;
+            this.onGround = true;
+          }
+          // Collision from bottom
+          else if (this.vy < 0 && this.y >= p.y + p.h + this.vy) {
+            this.y = p.y + p.h;
+            this.vy = 0;
+          }
+          // Collision from left
+          else if (this.vx > 0 && this.x + this.width <= p.x + this.vx) {
+            this.x = p.x - this.width;
+            this.vx = 0;
+          }
+          // Collision from right
+          else if (this.vx < 0 && this.x >= p.x + p.w + this.vx) {
+            this.x = p.x + p.w;
+            this.vx = 0;
+          }
+        }
+      }
+
+      // Keep player in bounds horizontally
+      if (this.x < 0) this.x = 0;
+      if (this.x + this.width > canvas.width) this.x = canvas.width - this.width;
+
+      // If player falls below canvas, reset position & score
+      if (this.y > canvas.height) {
+        resetGame();
+      }
+    }
+    draw(ctx) {
+      ctx.save();
+      ctx.fillStyle = this.color;
+      ctx.translate(this.x + this.width / 2, this.y + this.height / 2);
+
+      // Flip sprite if facing left
+      ctx.scale(this.facingRight ? 1 : -1, 1);
+
+      // Draw simple player shape (circle head + rectangle body)
+      ctx.beginPath();
+      ctx.arc(0, -this.height/3, this.height/4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillRect(-this.width/2, -this.height/3 + 10, this.width, this.height * 0.6);
+      ctx.restore();
+    }
+  }
+
+  class Platform extends Rect {
+    constructor(x, y, w, h) {
+      super(x, y, w, h);
+      this.color = '#2f3542';
+    }
+    draw(ctx) {
+      ctx.fillStyle = this.color;
+      ctx.fillRect(this.x, this.y, this.w, this.h);
+      // Platform detail stripes
+      ctx.strokeStyle = '#57606f';
+      ctx.lineWidth = 2;
+      for(let i = 0; i < this.w; i += 20) {
+        ctx.beginPath();
+        ctx.moveTo(this.x + i, this.y);
+        ctx.lineTo(this.x + i + 10, this.y + this.h);
+        ctx.stroke();
+      }
+    }
+  }
+
+  class Enemy {
+    constructor(x, y, range) {
+      this.width = 40;
+      this.height = 40;
+      this.x = x;
+      this.y = y;
+      this.startX = x;
+      this.range = range;
+      this.vx = 2;
+      this.color = '#ff6b81';
+    }
+    get rect() {
+      return new Rect(this.x, this.y, this.width, this.height);
+    }
+    update() {
+      this.x += this.vx;
+      if (this.x > this.startX + this.range || this.x < this.startX) {
+        this.vx *= -1;
+      }
+    }
+    draw(ctx) {
+      ctx.fillStyle = this.color;
+      ctx.beginPath();
+      ctx.ellipse(this.x + this.width/2, this.y + this.height/2, this.width/2, this.height/2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Eyes
+      ctx.fillStyle = 'white';
+      ctx.beginPath();
+      ctx.ellipse(this.x + this.width/3, this.y + this.height/3, 6, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(this.x + 2*this.width/3, this.y + this.height/3, 6, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'black';
+      ctx.beginPath();
+      ctx.ellipse(this.x + this.width/3, this.y + this.height/3, 3, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(this.x + 2*this.width/3, this.y + this.height/3, 3, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  class Collectible {
+    constructor(x, y) {
+      this.x = x;
+      this.y = y;
+      this.size = 20;
+      this.collected = false;
+      this.color = '#f1c40f';
+      this.angle = 0;
+    }
+    get rect() {
+      return new Rect(this.x, this.y, this.size, this.size);
+    }
+    update() {
+      this.angle += 0.05;
+    }
+    draw(ctx) {
+      if (this.collected) return;
+      ctx.save();
+      ctx.translate(this.x + this.size/2, this.y + this.size/2);
+      ctx.rotate(this.angle);
+      ctx.fillStyle = this.color;
+      // Draw star
+      ctx.beginPath();
+      for(let i = 0; i < 5; i++) {
+        ctx.lineTo(0, this.size/2);
+        ctx.translate(0, this.size/2);
+        ctx.rotate((Math.PI * 2) / 10);
+        ctx.lineTo(0, -this.size/2);
+        ctx.translate(0, -this.size/2);
+        ctx.rotate(-(Math.PI * 6) / 10);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Game variables
+  const player = new Player();
+
+  // Platforms for the level
+  const platforms = [
+    new Platform(0, canvas.height - 40, canvas.width, 40),
+    new Platform(150, 350, 120, 20),
+    new Platform(320, 300, 120, 20),
+    new Platform(500, 250, 150, 20),
+    new Platform(700, 180, 80, 20),
+  ];
+
+  // Enemies
+  const enemies = [
+    new Enemy(160, 310, 100),
+    new Enemy(520, 210, 120),
+  ];
+
+  // Collectibles
+  const collectibles = [
+    new Collectible(180, 310 - 20),
+    new Collectible(350, 260 - 20),
+    new Collectible(550, 210 - 20),
+    new Collectible(720, 140 - 20),
+  ];
+
+  let score = 0;
+
+  // Input
+  const keys = {};
+  window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    e.preventDefault();
+  });
+  window.addEventListener('keyup', e => {
+    keys[e.key.toLowerCase()] = false;
+    e.preventDefault();
+  });
+
+  function resetGame() {
+    player.x = 50;
+    player.y = canvas.height - player.height - 50;
+    player.vx = 0;
+    player.vy = 0;
+    score = 0;
+    collectibles.forEach(c => c.collected = false);
+    updateScore();
+  }
+
+  function updateScore() {
+    scoreDisplay.textContent = 'Score: ' + score;
+  }
+
+  function gameLoop() {
+    // Controls
+    if (keys['a'] || keys['arrowleft']) {
+      player.vx = -PLAYER_SPEED;
+      player.facingRight = false;
+    } 
+    else if (keys['d'] || keys['arrowright']) {
+      player.vx = PLAYER_SPEED;
+      player.facingRight = true;
+    }
+
+    if ((keys['w'] || keys['arrowup'] || keys[' ']) && player.onGround) {
+      player.vy = -JUMP_POWER;
+      player.onGround = false;
+    }
+
+    // Update
+    player.update(platforms);
+    enemies.forEach(e => e.update());
+    collectibles.forEach(c => c.update());
+
+    // Check player-enemy collision
+    for (const enemy of enemies) {
+      if (player.rect.intersects(enemy.rect)) {
+        resetGame();
+        break;
+      }
+    }
+
+    // Check collectible pickup
+    for (const c of collectibles) {
+      if (!c.collected && player.rect.intersects(c.rect)) {
+        c.collected = true;
+        score += 10;
+        updateScore();
+      }
+    }
+
+    // Draw
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Background (simple gradient sky and ground)
+    const skyGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    skyGradient.addColorStop(0, '#87ceeb');
+    skyGradient.addColorStop(1, '#fff');
+    ctx.fillStyle = skyGradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Draw platforms
+    platforms.forEach(p => p.draw(ctx));
+
+    // Draw collectibles
+    collectibles.forEach(c => c.draw(ctx));
+
+    // Draw enemies
+    enemies.forEach(e => e.draw(ctx));
+
+    // Draw player
+    player.draw(ctx);
+
+    requestAnimationFrame(gameLoop);
+  }
+
+  resetGame();
+  requestAnimationFrame(gameLoop);
+})();
+</script>
+</body>
+</html>
